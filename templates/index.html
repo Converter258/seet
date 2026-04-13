@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>图片溯源检索（剪切+缩放）</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<main class="container">
+    <header class="hero">
+        <h1>图片溯源检索（ORB）</h1>
+        <p>上传一张可能经过剪切或缩放的图片，在本地图库中检索最可能来源。</p>
+    </header>
+
+    <section class="panel">
+        <form action="/search" method="post" enctype="multipart/form-data" class="search-form" id="search-form">
+            <label class="field">
+                <span>查询图片</span>
+                <input type="file" name="image" id="image-input" accept=".png,.jpg,.jpeg,image/png,image/jpeg">
+            </label>
+            <div class="paste-area-wrap">
+                <span>或直接粘贴图片</span>
+                <div id="paste-area" class="paste-area" tabindex="0" role="button" aria-label="粘贴图片区域">
+                    点击这里后按 Ctrl+V 粘贴图片（粘贴后自动检索）
+                </div>
+                <input type="file" name="pasted_image" id="pasted-image-input" accept="image/*" class="hidden-input">
+                <p id="paste-status" class="paste-status">尚未粘贴图片</p>
+                <img id="paste-preview" class="paste-preview hidden" alt="pasted preview">
+                <p class="hint">如果同时选择文件并粘贴图片，系统将优先使用粘贴图片。</p>
+            </div>
+            <label class="checkbox">
+                <input type="checkbox" name="visualize">
+                <span>生成匹配可视化（会稍慢）</span>
+            </label>
+            <button type="submit">开始检索</button>
+        </form>
+
+        <div class="stats">
+            <span>图库文件: <strong>{{ library_total }}</strong></span>
+            <span>可用索引: <strong>{{ indexed_count }}</strong></span>
+            <span>默认展示: <strong>Top-{{ top_k }}</strong></span>
+        </div>
+
+        {% if last_error %}
+            <p class="error">{{ last_error }}</p>
+        {% endif %}
+        {% if skipped_files %}
+            <p class="warn">以下图片因特征不足被跳过: {{ skipped_files|join(', ') }}</p>
+        {% endif %}
+        {% if error %}
+            <p class="error">{{ error }}</p>
+        {% endif %}
+        {% if message %}
+            <p class="message">{{ message }}</p>
+        {% endif %}
+    </section>
+
+    {% if query_meta %}
+        <section class="panel">
+            <h2>查询信息</h2>
+            <div class="query-row">
+                <img src="{{ query_meta.uploaded_url }}" alt="query image" class="thumb">
+                <div>
+                    <p>文件名：{{ query_meta.filename }}</p>
+                    <p>尺寸：{{ query_meta.width }} × {{ query_meta.height }}</p>
+                    <p>状态：{{ query_meta.status }}</p>
+                    <p>来源：{% if query_meta.source == 'pasted' %}粘贴{% else %}文件上传{% endif %}</p>
+                </div>
+            </div>
+        </section>
+    {% endif %}
+
+    {% if results is not none %}
+        <section class="panel">
+            <h2>候选结果</h2>
+            {% if results %}
+                <div class="result-list">
+                    {% for item in results %}
+                        <article class="result-card {% if loop.first %}top1{% endif %}">
+                            <div class="preview">
+                                <img src="{{ item.library_url }}" alt="{{ item.filename }}">
+                            </div>
+                            <div class="meta">
+                                <p class="name">{{ item.filename }}</p>
+                                <p>分数：{{ '%.4f'|format(item.score) }}</p>
+                                <p>good matches：{{ item.good_matches }}</p>
+                                <p>inliers：{{ item.inliers }}</p>
+                                <p>模式：{% if item.match_mode == 'homography' %}几何验证{% else %}弱匹配{% endif %}</p>
+                                <p>
+                                    置信度：
+                                    {% if item.is_reliable %}
+                                        <span class="ok">高</span>
+                                    {% else %}
+                                        <span class="warn-text">低</span>
+                                    {% endif %}
+                                </p>
+                                {% if item.visualization %}
+                                    <p><a href="{{ url_for('static', filename=item.visualization) }}" target="_blank">查看匹配可视化</a></p>
+                                {% endif %}
+                            </div>
+                        </article>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <p>暂无候选结果。</p>
+            {% endif %}
+        </section>
+    {% endif %}
+</main>
+<script>
+    (function () {
+        const form = document.getElementById("search-form");
+        const pasteArea = document.getElementById("paste-area");
+        const pasteStatus = document.getElementById("paste-status");
+        const pastePreview = document.getElementById("paste-preview");
+        const pastedInput = document.getElementById("pasted-image-input");
+        const fileInput = document.getElementById("image-input");
+
+        function setStatus(text, statusClass) {
+            pasteStatus.textContent = text;
+            pasteStatus.classList.remove("ok-text", "warn-text", "error-text");
+            if (statusClass) {
+                pasteStatus.classList.add(statusClass);
+            }
+        }
+
+        function pickImageFile(items) {
+            for (const item of items) {
+                if (item.kind === "file" && item.type.startsWith("image/")) {
+                    return item.getAsFile();
+                }
+            }
+            return null;
+        }
+
+        pasteArea.addEventListener("click", function () {
+            pasteArea.focus();
+        });
+
+        pasteArea.addEventListener("paste", function (event) {
+            const clipboardItems = event.clipboardData ? event.clipboardData.items : [];
+            const pastedFile = pickImageFile(clipboardItems);
+            if (!pastedFile) {
+                setStatus("未检测到图片，请复制图片后再粘贴。", "warn-text");
+                return;
+            }
+
+            event.preventDefault();
+
+            if (typeof DataTransfer === "undefined") {
+                setStatus("当前浏览器不支持粘贴上传，请改用文件选择。", "error-text");
+                return;
+            }
+
+            const transfer = new DataTransfer();
+            transfer.items.add(pastedFile);
+            pastedInput.files = transfer.files;
+
+            pastePreview.src = URL.createObjectURL(pastedFile);
+            pastePreview.classList.remove("hidden");
+
+            if (fileInput.files.length > 0) {
+                setStatus("已捕获粘贴图片，将优先于文件上传并自动开始检索。", "ok-text");
+            } else {
+                setStatus("已捕获粘贴图片，自动开始检索。", "ok-text");
+            }
+
+            setTimeout(function () {
+                form.submit();
+            }, 80);
+        });
+    })();
+</script>
+</body>
+</html>

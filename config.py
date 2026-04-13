@@ -1,0 +1,27 @@
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+
+# 目录约定
+LIBRARY_DIR = BASE_DIR / "library"
+UPLOAD_DIR = BASE_DIR / "uploads"
+VISUALIZATION_DIR = BASE_DIR / "static" / "results"
+
+# 应用参数
+ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg"}
+TOP_K = 3
+MAX_CONTENT_LENGTH = 10 * 1024 * 1024  # 10MB
+
+# 匹配参数
+ORB_NFEATURES = 5000
+RATIO_TEST = 0.75
+RANSAC_REPROJ_THRESHOLD = 5.0
+MIN_GOOD_MATCHES = 10
+MIN_INLIERS = 6
+
+# 小截图（特征点较少）自适应阈值
+SMALL_QUERY_KEYPOINTS = 120
+MIN_GOOD_MATCHES_SMALL = 5
+MIN_INLIERS_SMALL = 4
+MIN_INLIER_RATIO = 0.55
+FALLBACK_MIN_GOOD_MATCHES = 2
